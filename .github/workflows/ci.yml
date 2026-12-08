@@ -10,6 +10,15 @@ permissions:
   contents: read
 
 jobs:
+  # Observation only: no existing job depends on this result.
+  finops-impact-shadow:
+    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-impact-analysis.yml@76a0473c88cddd0ee3e1b84d124d5f89185becf7
+    with:
+      appfactory_ref: 76a0473c88cddd0ee3e1b84d124d5f89185becf7
+      config_path: .github/appfactory-impact-shadow.json
+      mode: auto
+      verify_checkout: true
+
   validate:
     runs-on: ubuntu-latest
     steps:
