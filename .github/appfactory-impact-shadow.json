@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "fallback": "all",
+  "ignorePaths": [
+    "README.md",
+    ".appfactory/readme-contract.json"
+  ],
+  "surfaces": {
+    "qualification": {
+      "paths": [
+        ".github/**",
+        "package.json",
+        "package-lock.json"
+      ],
+      "gates": [
+        "validate",
+        "postgres-contract",
+        "worker-image",
+        "cloudflare-probe-build"
+      ]
+    }
+  }
+}
