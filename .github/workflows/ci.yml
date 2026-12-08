@@ -12,9 +12,9 @@ permissions:
 jobs:
   # Observation only: no existing job depends on this result.
   finops-impact-shadow:
-    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-impact-analysis.yml@76a0473c88cddd0ee3e1b84d124d5f89185becf7
+    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-impact-analysis.yml@710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
     with:
-      appfactory_ref: 76a0473c88cddd0ee3e1b84d124d5f89185becf7
+      appfactory_ref: 710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
       config_path: .github/appfactory-impact-shadow.json
       mode: auto
       verify_checkout: true
