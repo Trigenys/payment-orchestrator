@@ -59,3 +59,44 @@ export function runtimeSecret(env: RuntimeEnvironment, suffix: "WEBHOOK_SECRET" 
   const prefix = suffix === "WEBHOOK_SECRET" ? "FAPSHI" : "PAYMENT";
   return requiredRuntimeValue(env, `${prefix}_${environment.toUpperCase()}_${suffix}`);
 }
+
+export interface CampayRuntimeConfig {
+  readonly environment: ProviderEnvironment;
+  readonly projectId: string;
+  readonly merchantId: string;
+  readonly credentials: { readonly token: string } | { readonly username: string; readonly password: string };
+  readonly webhookKey: string;
+  readonly redirectUrl: string;
+  readonly entitlementUrl: string;
+  readonly entitlementToken: string;
+  readonly allowedPlans?: ReadonlySet<string>;
+}
+
+/** CamPay subscription collection. Opt-in, sandbox by default, secrets only from the environment. */
+export function campayEnabled(env: RuntimeEnvironment): boolean {
+  return env.CAMPAY_API_ENABLED === "true";
+}
+
+export function readCampayRuntimeConfig(env: RuntimeEnvironment): CampayRuntimeConfig {
+  const environment = paymentEnvironment(env);
+  const suffix = environment.toUpperCase();
+  const required = (name: string) => requiredRuntimeValue(env, name);
+  const token = env[`CAMPAY_${suffix}_TOKEN`];
+  const credentials = token
+    ? { token }
+    : { username: required(`CAMPAY_${suffix}_USERNAME`), password: required(`CAMPAY_${suffix}_PASSWORD`) };
+  const redirectUrl = required("CAMPAY_REDIRECT_URL");
+  if (!/^https:\/\//i.test(redirectUrl)) throw new Error("CAMPAY_REDIRECT_URL must use HTTPS.");
+  const plans = env.SUBSCRIPTION_PLANS?.split(",").map(plan => plan.trim()).filter(Boolean);
+  return {
+    environment,
+    projectId: required(`PAYMENT_${suffix}_PROJECT_ID`),
+    merchantId: required(`PAYMENT_${suffix}_MERCHANT_ID`),
+    credentials,
+    webhookKey: required(`CAMPAY_${suffix}_WEBHOOK_KEY`),
+    redirectUrl,
+    entitlementUrl: required("SUBSCRIPTION_ENTITLEMENT_URL"),
+    entitlementToken: required("SUBSCRIPTION_ENTITLEMENT_TOKEN"),
+    ...(plans?.length ? { allowedPlans: new Set(plans) } : {})
+  };
+}

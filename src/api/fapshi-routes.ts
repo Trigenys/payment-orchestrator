@@ -1,13 +1,21 @@
 import type { ProviderEnvironment } from "../providers/capabilities.js";
 import { parseFapshiEnvironment } from "../providers/fapshi/environment.js";
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
 import type { FapshiConfirmation } from "../storage/postgres/fapshi-confirmation.js";
 import type { PostgresMessageStore } from "../storage/postgres/durable-messages.js";
 import { reserveFapshiStatusRead } from "./fapshi-status-budget.js";
+import { BodyTooLargeError, digest, hasExactlyOneHeader, json, readJson, secretEquals } from "./http-helpers.js";
 
-const BODY_LIMIT = 8192;
+
+export const FAPSHI_REQUIRED_MIGRATIONS = [
+  "001_payment_core",
+  "002_financial_persistence",
+  "003_message_delivery",
+  "004_fapshi_verify_budget",
+  "005_inbox_worker",
+  "006_fapshi_environments"
+] as const;
 
 export interface FapshiApiOptions {
   readonly environment: ProviderEnvironment;
@@ -21,67 +29,10 @@ export interface FapshiApiOptions {
   readonly confirmation: Pick<FapshiConfirmation, "confirm">;
   /** Defaults to PostgreSQL-backed reservation. Injectable in route tests. */
   readonly reserveStatusRead?: (providerReference: string) => Promise<boolean>;
+  /** Migrations that must be applied for /ready. Defaults to the Fapshi baseline. */
+  readonly requiredMigrations?: readonly string[];
 }
 
-function json(response: ServerResponse, status: number, data: unknown): void {
-  response.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff"
-  });
-  response.end(JSON.stringify(data));
-}
-
-function digest(input: string): string {
-  return createHash("sha256").update(input).digest("hex");
-}
-
-/** Compares SHA-256 hashes so even length mismatches take constant-time equality. */
-function secretEquals(supplied: unknown, expected: string): boolean {
-  if (typeof supplied !== "string" || !supplied) return false;
-  const actual = createHash("sha256").update(supplied).digest();
-  const correct = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(actual, correct);
-}
-
-function hasExactlyOneHeader(request: IncomingMessage, headerName: string): boolean {
-  let count = 0;
-  for (let i = 0; i < request.rawHeaders.length; i += 2) {
-    if (request.rawHeaders[i]?.toLowerCase() === headerName) count++;
-  }
-  return count === 1;
-}
-
-class BodyTooLargeError extends Error {}
-
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const size = request.headers["content-length"];
-  if (size && Number(size) > BODY_LIMIT) {
-    request.resume();
-    throw new BodyTooLargeError("Request too large.");
-  }
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    bytes += buffer.length;
-    if (bytes > BODY_LIMIT) {
-      request.resume();
-      throw new BodyTooLargeError("Request too large.");
-    }
-    chunks.push(buffer);
-  }
-  let data: unknown;
-  try {
-    data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    throw new SyntaxError("Invalid JSON.");
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    throw new SyntaxError("Expected a JSON object.");
-  }
-  return data as Record<string, unknown>;
-}
 
 /**
  * Registered only when the explicitly selected runtime environment is configured.
@@ -96,6 +47,7 @@ export function createFapshiRoutes(options: FapshiApiOptions) {
       !options.expectedServiceName.trim() || !options.projectId || !options.merchantId) {
     throw new Error("Fapshi API requires explicit identity and 32+ byte secrets.");
   }
+  const required = [...new Set(options.requiredMigrations ?? FAPSHI_REQUIRED_MIGRATIONS)];
   const reserve = options.reserveStatusRead ??
     ((transId: string) => reserveFapshiStatusRead(options.pool, transId, environment));
 
@@ -109,17 +61,10 @@ export function createFapshiRoutes(options: FapshiApiOptions) {
         const check = await options.pool.query<{ n: number }>(
           `SELECT COUNT(DISTINCT version)::int AS n FROM schema_migrations
            WHERE version = ANY($1::text[])`,
-          [[
-            "001_payment_core",
-            "002_financial_persistence",
-            "003_message_delivery",
-            "004_fapshi_verify_budget",
-            "005_inbox_worker",
-            "006_fapshi_environments"
-          ]]
+          [required]
         );
-        json(response, check.rows[0]?.n === 6 ? 200 : 503, {
-          status: check.rows[0]?.n === 6 ? "ready" : "unavailable"
+        json(response, check.rows[0]?.n === required.length ? 200 : 503, {
+          status: check.rows[0]?.n === required.length ? "ready" : "unavailable"
         });
       } catch {
         json(response, 503, { status: "unavailable" });

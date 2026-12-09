@@ -56,6 +56,7 @@ These are engineering contracts and validation targets, not a claim of security 
 | Append-only ledger and reconciliation rules | [Ledger model](docs/ledger-reconciliation.md) | Prototype semantics, in-memory adapter |
 | Payment transitions | [State machine](docs/payment-state-machine.md) | Defined/tested contract |
 | Fapshi environments and connector | [Fapshi guide](docs/engineering/fapshi-environments.md) | Explicit sandbox/live configuration; not a live support guarantee |
+| CamPay subscription payments | [CamPay subscriptions](docs/engineering/campay-subscriptions.md) | Sandbox by default; tested with doubles, no real CamPay account used |
 | Other commercial PSPs and settlement production | [Provider assessments](docs/ecosystem-audit.md) | Feasibility/validation required |
 
 ## Proof before production
