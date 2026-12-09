@@ -1,6 +1,7 @@
 import type { Money } from "../domain/money.js";
 import type { SettlementStatus } from "../domain/models.js";
 
+/** Supported entry categories for the append-only reconciliation mirror. */
 export const LEDGER_ENTRY_KINDS = [
   "payment_gross",
   "provider_fee",
