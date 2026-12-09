@@ -23,7 +23,7 @@ deploys, or needs a real secret to run the tests.
 | --- | --- | --- |
 | `POST /v1/payment-links` | Bearer internal token | `{request_id, account_id, plan, months, amount_xaf, phone?}` -> 201 `{request_id, reference, link_url, expires_at, status}`; replay -> 200 + `idempotent-replay: true`; 409 `request_id_conflict`; 422 `unknown_plan` |
 | `GET /v1/payments/{reference}` | Bearer internal token | 200 status view, 404 `unknown_reference`, 503 when CamPay is unreachable |
-| `GET/POST /webhooks/campay` | Signature (JWT HS256, webhook key) | 401 bad signature, 503 so CamPay retries when entitlement is down, 404 unknown reference |
+| `GET/POST /webhooks/campay` | Signature (JWT HS256, webhook key) or `Authorization: Token <webhook key>` header (as in the Xeption handler) | 401 bad signature, 503 so CamPay retries when entitlement is down, 404 unknown reference |
 
 ## Secrets and configuration to create (none exist yet)
 

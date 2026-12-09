@@ -383,6 +383,15 @@ test("webhook: a bad signature is rejected, a good one only triggers an API re-r
   }
   assert.equal(app.entitlements.calls.length, 0);
 
+  // Header-key proof (Xeption style): right key accepted, wrong key rejected, a claim still ignored.
+  const byHeader = (key: string) => fetch(`${app.base}/webhooks/campay`, {
+    method: "POST", headers: { "content-type": "application/json", authorization: `Token ${key}` },
+    body: JSON.stringify({ reference: "ref-1", status: "SUCCESSFUL" })
+  });
+  assert.equal((await byHeader("wrong-key-wrong-key")).status, 401);
+  assert.equal((await byHeader(WEBHOOK_KEY)).status, 200);
+  assert.equal(app.entitlements.calls.length, 0, "header proof does not trust the claimed status");
+
   app.http.transaction = paid();
   const query = new URLSearchParams({ reference: "ref-1", status: "SUCCESSFUL", signature: sign({ reference: "ref-1" }) });
   assert.equal((await fetch(`${app.base}/webhooks/campay?${query}`)).status, 200);

@@ -77,9 +77,13 @@ export function createCampayRoutes(options: CampayApiOptions) {
         }
       }
       const params = stringParams(raw);
-      const verdict = verifyCampayWebhookSignature(
-        params.signature, options.webhookKey, params, nowSeconds()
-      );
+      // Two accepted proofs: the signed token, or the "Authorization: Token <key>" header
+      // used by the Xeption callback handler. Either way the transaction is re-read from CamPay.
+      const headerKey = /^Token (.+)$/i.exec(request.headers.authorization ?? "")?.[1]?.trim();
+      const keyProof = hasExactlyOneHeader(request, "authorization") && secretEquals(headerKey, options.webhookKey);
+      const verdict = keyProof
+        ? { ok: true as const }
+        : verifyCampayWebhookSignature(params.signature, options.webhookKey, params, nowSeconds());
       if (!verdict.ok) {
         log({ event: "campay.webhook.rejected", reason: verdict.reason });
         json(response, 401, { error: "UNAUTHORIZED" });
