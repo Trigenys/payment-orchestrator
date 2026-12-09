@@ -4,72 +4,109 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, research/finops-shadow-baseline, research/finops-selective-baseline]
+    branches: [main, research/finops-shadow-baseline, research/finops-selective-baseline, research/finops-compact-baseline]
 
 permissions:
   contents: read
 
 jobs:
-  # Isolated research only. Main retains the complete product qualification.
-  finops-impact-shadow:
-    uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-impact-analysis.yml@710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
-    with:
-      appfactory_ref: 710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
-      config_path: .github/appfactory-impact-shadow.json
-      mode: auto
-      verify_checkout: true
-
-  finops-readme-proof:
-    needs: finops-impact-shadow
-    if: github.event_name == 'pull_request' && github.base_ref == 'research/finops-selective-baseline' && needs.finops-impact-shadow.result == 'success' && needs.finops-impact-shadow.outputs.gates == '[]'
-    uses: Trigenys/appfactory/.github/workflows/reusable-readme-quality.yml@2b4e14000a42c0c17071e79535cda8b7bacbecdb
-    with:
-      manifest_path: .appfactory/readme-contract.json
-      readme_path: README.md
-      appfactory_ref: 2b4e14000a42c0c17071e79535cda8b7bacbecdb
-
+  # Compact experiment: same checkout, reviewed runtimes, no live activation.
   finops-research-decision:
-    needs: [finops-impact-shadow, finops-readme-proof]
-    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     outputs:
-      skip_product: ${{ steps.decide.outputs.skip_product }}
+      skip_product: ${{ steps.authorize.outputs.skip_product }}
+      readme_result: ${{ steps.audit.outcome }}
     steps:
-      - id: decide
+      - name: Checkout event revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout pinned impact runtime
+        uses: actions/checkout@v7
+        with:
+          repository: EagleFox31/appfactory-project-automation
+          ref: 710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
+          path: .appfactory-impact
+          persist-credentials: false
+      - name: Analyze verified checkout
+        id: impact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .appfactory-impact rev-parse HEAD)" = 710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node .appfactory-impact/scripts/impact/analyze.mjs --config .github/appfactory-impact-shadow.json --mode auto --verify-checkout true
+      - name: Establish exact README-only eligibility
+        id: candidate
         env:
-          ANALYSIS: ${{ needs.finops-impact-shadow.outputs.analysis }}
-          IMPACT_RESULT: ${{ needs.finops-impact-shadow.result }}
-          README_RESULT: ${{ needs.finops-readme-proof.result }}
+          ANALYSIS: ${{ steps.impact.outputs.analysis }}
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
-          let skip = false;
+          import {execFileSync} from 'node:child_process';
+          let eligible = false;
           try {
             const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
             const a = JSON.parse(process.env.ANALYSIS);
             const p = a.checkoutProof;
             const pr = event.pull_request;
-            skip = process.env.GITHUB_EVENT_NAME === 'pull_request'
-              && process.env.GITHUB_BASE_REF === 'research/finops-selective-baseline'
-              && pr.base.ref === 'research/finops-selective-baseline'
+            const git = (...args) => execFileSync('git', args, {encoding:'utf8'}).trim();
+            eligible = process.env.GITHUB_EVENT_NAME === 'pull_request'
+              && process.env.GITHUB_BASE_REF === 'research/finops-compact-baseline'
+              && pr.base.ref === 'research/finops-compact-baseline'
               && pr.head.repo.full_name === process.env.GITHUB_REPOSITORY
               && pr.base.repo.full_name === process.env.GITHUB_REPOSITORY
-              && process.env.IMPACT_RESULT === 'success'
-              && process.env.README_RESULT === 'success'
               && a.fallbackApplied === false
               && Array.isArray(a.changedFiles) && a.changedFiles.length === 1 && a.changedFiles[0] === 'README.md'
               && Array.isArray(a.gates) && a.gates.length === 0
               && p.kind === 'pr-merge' && /^[a-f0-9]{40}$/.test(p.tree)
-              && p.checkout === process.env.GITHUB_SHA && p.base === pr.base.sha && p.sourceHead === pr.head.sha
+              && p.checkout === process.env.GITHUB_SHA && p.checkout === git('rev-parse','HEAD')
+              && p.tree === git('rev-parse','HEAD^{tree}')
+              && p.base === pr.base.sha && p.sourceHead === pr.head.sha
               && a.range.mode === 'diff' && a.range.base === pr.base.sha && a.range.head === process.env.GITHUB_SHA;
-          } catch { skip = false; }
-          console.log('Research-only exact README decision:', skip);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip_product=' + String(skip) + '\n');
+          } catch { eligible = false; }
+          console.log('Compact exact README eligibility:', eligible);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'eligible=' + String(eligible) + '\n');
+          JS
+      - name: Checkout pinned README audit runtime
+        if: steps.candidate.outputs.eligible == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: Trigenys/appfactory
+          ref: 2b4e14000a42c0c17071e79535cda8b7bacbecdb
+          path: .appfactory-quality
+          persist-credentials: false
+      - name: Audit the exact candidate README
+        id: audit
+        if: steps.candidate.outputs.eligible == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .appfactory-quality rev-parse HEAD)" = 2b4e14000a42c0c17071e79535cda8b7bacbecdb
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node .appfactory-quality/scripts/product-readme-contract.mjs --mode audit --root "$GITHUB_WORKSPACE" --manifest .appfactory/readme-contract.json --readme README.md
+      - name: Authorize research-only omission
+        id: authorize
+        if: always()
+        env:
+          ELIGIBLE: ${{ steps.candidate.outputs.eligible }}
+          IMPACT: ${{ steps.impact.outcome }}
+          CANDIDATE: ${{ steps.candidate.outcome }}
+          AUDIT: ${{ steps.audit.outcome }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const e = process.env;
+          const skip = e.ELIGIBLE === 'true' && e.IMPACT === 'success' && e.CANDIDATE === 'success' && e.AUDIT === 'success';
+          console.log(JSON.stringify({skip,impact:e.IMPACT,candidate:e.CANDIDATE,audit:e.AUDIT}));
+          fs.appendFileSync(e.GITHUB_OUTPUT, 'skip_product=' + String(skip) + '\n');
           JS
 
   validate:
     needs: finops-research-decision
-    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
+    if: ${{ always() && !cancelled() && (needs.finops-research-decision.result != 'success' || needs.finops-research-decision.outputs.skip_product != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -81,7 +118,7 @@ jobs:
 
   postgres-contract:
     needs: finops-research-decision
-    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
+    if: ${{ always() && !cancelled() && (needs.finops-research-decision.result != 'success' || needs.finops-research-decision.outputs.skip_product != 'true') }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -112,7 +149,7 @@ jobs:
 
   worker-image:
     needs: finops-research-decision
-    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
+    if: ${{ always() && !cancelled() && (needs.finops-research-decision.result != 'success' || needs.finops-research-decision.outputs.skip_product != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -120,7 +157,7 @@ jobs:
 
   cloudflare-probe-build:
     needs: finops-research-decision
-    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
+    if: ${{ always() && !cancelled() && (needs.finops-research-decision.result != 'success' || needs.finops-research-decision.outputs.skip_product != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -139,14 +176,14 @@ jobs:
           WRANGLER_SEND_METRICS: false
 
   finops-research-terminal:
-    needs: [finops-research-decision, finops-readme-proof, validate, postgres-contract, worker-image, cloudflare-probe-build]
+    needs: [finops-research-decision, validate, postgres-contract, worker-image, cloudflare-probe-build]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
           DECISION: ${{ needs.finops-research-decision.outputs.skip_product }}
           DECISION_RESULT: ${{ needs.finops-research-decision.result }}
-          README_RESULT: ${{ needs.finops-readme-proof.result }}
+          README_RESULT: ${{ needs.finops-research-decision.outputs.readme_result }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
           POSTGRES_RESULT: ${{ needs.postgres-contract.result }}
           IMAGE_RESULT: ${{ needs.worker-image.result }}
@@ -155,12 +192,11 @@ jobs:
           node --input-type=module <<'JS'
           const e = process.env;
           const products = [e.VALIDATE_RESULT, e.POSTGRES_RESULT, e.IMAGE_RESULT, e.PROBE_RESULT];
-          const valid = e.DECISION_RESULT === 'success' &&
-            (e.DECISION === 'true'
-              ? e.GITHUB_BASE_REF === 'research/finops-selective-baseline' &&
+          const valid = (e.DECISION_RESULT === 'success' && e.DECISION === 'true'
+              ? e.GITHUB_BASE_REF === 'research/finops-compact-baseline' &&
                 e.GITHUB_EVENT_NAME === 'pull_request' && e.README_RESULT === 'success' &&
                 products.every(x => x === 'skipped')
-              : e.DECISION === 'false' && products.every(x => x === 'success'));
+              : (e.DECISION_RESULT !== 'success' || e.DECISION === 'false') && products.every(x => x === 'success'));
           console.log(JSON.stringify({decision:e.DECISION,readme:e.README_RESULT,products,valid}));
           if (!valid) process.exitCode = 1;
           JS
