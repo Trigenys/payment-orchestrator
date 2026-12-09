@@ -19,7 +19,7 @@
 ---
 <!-- appfactory:hero:end -->
 
-## Why payment orchestration
+## Prototype context (negative research fixture)
 
 **A payment API should make double processing less likely, not hide who moved the money.** Payment Orchestrator provides one contract for Trigenys applications while keeping country-, currency-, account- and environment-specific PSP behavior behind explicit adapters.
 
