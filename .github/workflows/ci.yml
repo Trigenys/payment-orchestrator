@@ -4,13 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, research/finops-shadow-baseline]
+    branches: [main, research/finops-shadow-baseline, research/finops-selective-baseline]
 
 permissions:
   contents: read
 
 jobs:
-  # Observation only: no existing job depends on this result.
+  # Isolated research only. Main retains the complete product qualification.
   finops-impact-shadow:
     uses: EagleFox31/appfactory-project-automation/.github/workflows/reusable-impact-analysis.yml@710c86ba90c1fbf3d63a5abd11c5d573a2ec6ce7
     with:
@@ -19,7 +19,57 @@ jobs:
       mode: auto
       verify_checkout: true
 
+  finops-readme-proof:
+    needs: finops-impact-shadow
+    if: github.event_name == 'pull_request' && github.base_ref == 'research/finops-selective-baseline' && needs.finops-impact-shadow.result == 'success' && needs.finops-impact-shadow.outputs.gates == '[]'
+    uses: Trigenys/appfactory/.github/workflows/reusable-readme-quality.yml@2b4e14000a42c0c17071e79535cda8b7bacbecdb
+    with:
+      manifest_path: .appfactory/readme-contract.json
+      readme_path: README.md
+      appfactory_ref: 2b4e14000a42c0c17071e79535cda8b7bacbecdb
+
+  finops-research-decision:
+    needs: [finops-impact-shadow, finops-readme-proof]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    outputs:
+      skip_product: ${{ steps.decide.outputs.skip_product }}
+    steps:
+      - id: decide
+        env:
+          ANALYSIS: ${{ needs.finops-impact-shadow.outputs.analysis }}
+          IMPACT_RESULT: ${{ needs.finops-impact-shadow.result }}
+          README_RESULT: ${{ needs.finops-readme-proof.result }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          let skip = false;
+          try {
+            const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+            const a = JSON.parse(process.env.ANALYSIS);
+            const p = a.checkoutProof;
+            const pr = event.pull_request;
+            skip = process.env.GITHUB_EVENT_NAME === 'pull_request'
+              && process.env.GITHUB_BASE_REF === 'research/finops-selective-baseline'
+              && pr.base.ref === 'research/finops-selective-baseline'
+              && pr.head.repo.full_name === process.env.GITHUB_REPOSITORY
+              && pr.base.repo.full_name === process.env.GITHUB_REPOSITORY
+              && process.env.IMPACT_RESULT === 'success'
+              && process.env.README_RESULT === 'success'
+              && a.fallbackApplied === false
+              && Array.isArray(a.changedFiles) && a.changedFiles.length === 1 && a.changedFiles[0] === 'README.md'
+              && Array.isArray(a.gates) && a.gates.length === 0
+              && p.kind === 'pr-merge' && /^[a-f0-9]{40}$/.test(p.tree)
+              && p.checkout === process.env.GITHUB_SHA && p.base === pr.base.sha && p.sourceHead === pr.head.sha
+              && a.range.mode === 'diff' && a.range.base === pr.base.sha && a.range.head === process.env.GITHUB_SHA;
+          } catch { skip = false; }
+          console.log('Research-only exact README decision:', skip);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip_product=' + String(skip) + '\n');
+          JS
+
   validate:
+    needs: finops-research-decision
+    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,6 +80,8 @@ jobs:
       - run: npm run check
 
   postgres-contract:
+    needs: finops-research-decision
+    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -59,12 +111,16 @@ jobs:
       - run: node --test dist/test/postgres-*.test.js
 
   worker-image:
+    needs: finops-research-decision
+    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: docker build -f Dockerfile.worker -t payment-inbox-worker:ci .
 
   cloudflare-probe-build:
+    needs: finops-research-decision
+    if: ${{ always() && !cancelled() && needs.finops-research-decision.outputs.skip_product != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -81,3 +137,30 @@ jobs:
       - run: npx wrangler deploy --config wrangler.payment-contract.jsonc --dry-run --outdir .cf-contract-build
         env:
           WRANGLER_SEND_METRICS: false
+
+  finops-research-terminal:
+    needs: [finops-research-decision, finops-readme-proof, validate, postgres-contract, worker-image, cloudflare-probe-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          DECISION: ${{ needs.finops-research-decision.outputs.skip_product }}
+          DECISION_RESULT: ${{ needs.finops-research-decision.result }}
+          README_RESULT: ${{ needs.finops-readme-proof.result }}
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          POSTGRES_RESULT: ${{ needs.postgres-contract.result }}
+          IMAGE_RESULT: ${{ needs.worker-image.result }}
+          PROBE_RESULT: ${{ needs.cloudflare-probe-build.result }}
+        run: |
+          node --input-type=module <<'JS'
+          const e = process.env;
+          const products = [e.VALIDATE_RESULT, e.POSTGRES_RESULT, e.IMAGE_RESULT, e.PROBE_RESULT];
+          const valid = e.DECISION_RESULT === 'success' &&
+            (e.DECISION === 'true'
+              ? e.GITHUB_BASE_REF === 'research/finops-selective-baseline' &&
+                e.GITHUB_EVENT_NAME === 'pull_request' && e.README_RESULT === 'success' &&
+                products.every(x => x === 'skipped')
+              : e.DECISION === 'false' && products.every(x => x === 'success'));
+          console.log(JSON.stringify({decision:e.DECISION,readme:e.README_RESULT,products,valid}));
+          if (!valid) process.exitCode = 1;
+          JS
