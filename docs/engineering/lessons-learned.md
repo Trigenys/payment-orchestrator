@@ -85,6 +85,29 @@ service name across modes to prove inbox, binding, quota and effect isolation.
 An account's availability and a deployment's activation belong in configuration,
 not in a fork of the payment algorithm.
 
+
+## 2026-12-09 — A request body was JSON-encoded twice, and a callback status was trusted
+
+Context: the subscription work added a client calling the entitlement service
+through `ProviderHttpClient`, and a CamPay webhook that can claim a payment status.
+
+Root cause: `FetchProviderHttpClient` already serializes `body`; passing a
+pre-stringified body sent a JSON string, which a strict receiver rejects. Separately,
+a webhook query string is attacker-controllable until proven otherwise, and
+CamPay's callback claim layout is not documented well enough to rely on.
+
+Resolution: the entitlement client passes an object. The webhook verifies the
+HS256 signature, then ignores the claimed status and re-reads the transaction from
+the CamPay API; only a SUCCESSFUL answer whose external reference, amount and
+currency match the stored intent triggers the idempotent extension.
+
+Prevention: a test asserts the entitlement request body is an object; tests prove
+a forged "SUCCESSFUL" callback with a PENDING API answer never extends, and that a
+replay is a no-op keyed by the PSP reference.
+
+General lesson: a callback is a hint to re-read, never a source of truth for
+money; and check who serializes a body before serializing it yourself.
+
 ---
 
 Future meaningful failures and near misses must record:
