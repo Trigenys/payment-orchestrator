@@ -10,7 +10,13 @@ import type { PaymentLinkRecord, PaymentLinkStore } from "./payment-link-store.j
 
 /** CamPay payment links are valid 48 h; the stored expiry mirrors the contract. */
 export const PAYMENT_LINK_TTL_MS = 48 * 60 * 60 * 1000;
-const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+/**
+ * Prefix of every subscription external reference. CamPay notifies one webhook per
+ * application; the shared (Xeption) handler relays references carrying it here.
+ */
+export const SUBSCRIPTION_REFERENCE_PREFIX = "TRGSUB-";
+// CamPay caps external references at 100 characters, prefix included.
+const ID = /^[A-Za-z0-9_.:-]{1,93}$/;
 const ACCOUNT = /^[A-Za-z0-9_.:-]{1,200}$/;
 const PLAN = /^[A-Za-z0-9_.:-]{1,64}$/;
 const MAX_AMOUNT_XAF = 10_000_000;
@@ -88,7 +94,7 @@ export class PaymentLinkService {
     const months = input.months;
     const amount = input.amount_xaf;
     if (typeof requestId !== "string" || !ID.test(requestId)) {
-      return error(400, "invalid_request_id", "request_id must match [A-Za-z0-9_.:-]{1,100}.");
+      return error(400, "invalid_request_id", "request_id must match [A-Za-z0-9_.:-]{1,93}.");
     }
     if (typeof accountId !== "string" || !ACCOUNT.test(accountId)) {
       return error(400, "invalid_account_id", "account_id is missing or malformed.");
@@ -140,7 +146,7 @@ export class PaymentLinkService {
       result = await this.options.connector.createPayment({
         projectId: this.options.projectId,
         merchantId: this.options.merchantId,
-        externalReference: requestId,
+        externalReference: SUBSCRIPTION_REFERENCE_PREFIX + requestId,
         amount: { amountMinor: amount, currency: "XAF" },
         channel: "mobile_money",
         // The contract requires an email; CamPay does not use one.
@@ -190,7 +196,9 @@ export class PaymentLinkService {
     if (!record) {
       // A callback can beat the creation response. Adopt it only if CamPay itself
       // tells us the external reference of a row still waiting for its link.
-      const candidate = await store.byRequestId(proof.externalReference);
+      const candidate = proof.externalReference.startsWith(SUBSCRIPTION_REFERENCE_PREFIX)
+        ? await store.byRequestId(proof.externalReference.slice(SUBSCRIPTION_REFERENCE_PREFIX.length))
+        : undefined;
       if (candidate && !candidate.reference && candidate.status === "creating" &&
           await store.adoptReference(candidate.requestId, reference)) {
         record = await store.byReference(reference);
@@ -198,7 +206,7 @@ export class PaymentLinkService {
     }
     if (!record) return { outcome: "unknown_reference" };
 
-    if (proof.externalReference !== record.requestId ||
+    if (proof.externalReference !== SUBSCRIPTION_REFERENCE_PREFIX + record.requestId ||
         proof.amount.amountMinor !== record.amountXaf ||
         proof.amount.currency !== "XAF") {
       await store.noteError(reference, "mismatch");

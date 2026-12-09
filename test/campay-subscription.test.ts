@@ -91,7 +91,7 @@ const request = (extra: Record<string, unknown> = {}) => ({
 });
 
 const paid = (extra: Record<string, unknown> = {}) => ({
-  status: "SUCCESSFUL", external_reference: "req-1", amount: 2500, currency: "XAF", ...extra
+  status: "SUCCESSFUL", external_reference: "TRGSUB-req-1", amount: 2500, currency: "XAF", ...extra
 });
 
 // ---------------------------------------------------------------- webhook signature
@@ -175,7 +175,7 @@ test("create issues one 48 h link, is idempotent on request_id and never extends
 
   const sent = f.http.creations[0]!.body as Record<string, unknown>;
   assert.equal(sent.amount, "2500");
-  assert.equal(sent.external_reference, "req-1");
+  assert.equal(sent.external_reference, "TRGSUB-req-1", "subscription references carry the relay prefix");
   assert.equal(sent.from, "237677123456");
 });
 
@@ -198,6 +198,8 @@ test("create rejects conflicts and invalid input without calling the provider", 
   assert.equal(await code({ phone: "12345" }), "invalid_phone");
   assert.equal(await code({ account_id: "" }), "invalid_account_id");
   assert.equal((await f.service.create({ ...request(), request_id: "bad id!" })).status, 400);
+  // 93 + the 7-character prefix is the 100-character CamPay limit.
+  assert.equal((await f.service.create({ ...request(), request_id: "r".repeat(94) })).status, 400);
   assert.equal(f.http.creations.length, before);
 });
 
@@ -234,15 +236,18 @@ test("settlement extends only after a confirmed SUCCESSFUL that matches the inte
   const f = fixture();
   await f.service.create(request());
 
-  f.http.transaction = { status: "PENDING", external_reference: "req-1", amount: 2500, currency: "XAF" };
+  f.http.transaction = { status: "PENDING", external_reference: "TRGSUB-req-1", amount: 2500, currency: "XAF" };
   assert.equal((await f.service.settle("ref-1")).outcome, "pending");
-  f.http.transaction = { status: "FAILED", external_reference: "req-1", amount: 2500, currency: "XAF" };
+  f.http.transaction = { status: "FAILED", external_reference: "TRGSUB-req-1", amount: 2500, currency: "XAF" };
   assert.equal((await f.service.settle("ref-1")).outcome, "pending");
   assert.equal(f.entitlements.calls.length, 0);
 
   f.http.transaction = paid({ amount: 100 });
   assert.equal((await f.service.settle("ref-1")).outcome, "mismatch");
   f.http.transaction = paid({ external_reference: "someone-else" });
+  assert.equal((await f.service.settle("ref-1")).outcome, "mismatch");
+  // The bare request id is not ours: only the prefixed reference matches.
+  f.http.transaction = paid({ external_reference: "req-1" });
   assert.equal((await f.service.settle("ref-1")).outcome, "mismatch");
   // A foreign currency is refused by the connector itself, before any comparison.
   f.http.transaction = paid({ currency: "EUR" });
@@ -270,7 +275,7 @@ test("a failed entitlement call is retried by the next settle and a paid row is 
   assert.equal(f.store.rows.get("req-1")?.status, "paid");
   assert.equal(f.store.rows.get("req-1")?.extensionAppliedAt, undefined);
 
-  f.http.transaction = { status: "PENDING", external_reference: "req-1", amount: 2500, currency: "XAF" };
+  f.http.transaction = { status: "PENDING", external_reference: "TRGSUB-req-1", amount: 2500, currency: "XAF" };
   f.entitlements.failWith = undefined;
   await f.service.settle("ref-1");
   assert.equal(f.store.rows.get("req-1")?.status, "paid", "a stale read cannot downgrade a confirmed payment");
@@ -349,7 +354,7 @@ test("\"j'ai payé\" checks the status but never extends without a confirmed pay
   t.after(() => app.server.close());
   await fetch(`${app.base}/v1/payment-links`, { method: "POST", headers: auth, body: JSON.stringify(request()) });
 
-  app.http.transaction = { status: "PENDING", external_reference: "req-1", amount: 2500, currency: "XAF" };
+  app.http.transaction = { status: "PENDING", external_reference: "TRGSUB-req-1", amount: 2500, currency: "XAF" };
   const pending = await fetch(`${app.base}/v1/payments/ref-1`, { headers: auth });
   assert.equal(pending.status, 200);
   const view = await pending.json() as Record<string, unknown>;
@@ -371,7 +376,7 @@ test("webhook: a bad signature is rejected, a good one only triggers an API re-r
   await fetch(`${app.base}/v1/payment-links`, { method: "POST", headers: auth, body: JSON.stringify(request()) });
 
   // The callback claims success; CamPay itself says pending. The claim is ignored.
-  app.http.transaction = { status: "PENDING", external_reference: "req-1", amount: 2500, currency: "XAF" };
+  app.http.transaction = { status: "PENDING", external_reference: "TRGSUB-req-1", amount: 2500, currency: "XAF" };
   const claim = new URLSearchParams({ reference: "ref-1", status: "SUCCESSFUL", signature: sign({ reference: "ref-1" }) });
   const forgedClaim = await fetch(`${app.base}/webhooks/campay?${claim}`);
   assert.equal(forgedClaim.status, 200);

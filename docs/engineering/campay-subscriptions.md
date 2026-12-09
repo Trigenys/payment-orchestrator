@@ -17,6 +17,15 @@ deploys, or needs a real secret to run the tests.
 6. "j'ai payé" maps to `GET /v1/payments/{reference}`: it re-reads and settles,
    but never extends without a confirmed payment.
 
+## Shared CamPay application (Xeption)
+
+CamPay notifies a single webhook URL per application. When subscriptions use the
+Xeption application, its `payment-webhook` handler relays every callback whose
+`external_reference` starts with `TRGSUB-` to `/webhooks/campay`, with the
+`Authorization: Token <webhook key>` header. The external reference sent to
+CamPay is `TRGSUB-<request_id>`, so `request_id` is limited to 93 characters.
+A relayed callback carries no authority: the transaction is re-read from CamPay.
+
 ## Endpoints
 
 | Route | Auth | Notes |
