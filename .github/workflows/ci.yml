@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, research/finops-shadow-baseline]
+    branches: [main, research/finops-shadow-baseline, research/finops-diverged-baseline]
 
 permissions:
   contents: read
