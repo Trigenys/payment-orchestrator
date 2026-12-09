@@ -25,6 +25,8 @@
 
 The service is a **prototype / foundation**. It is not a live payment institution, hosted wallet or promise that any provider feature is commercially enabled.
 
+Prototype validation demonstrates engineering behavior under test conditions; it does not establish live PSP availability or settlement readiness.
+
 ## Transaction trust boundary
 
 ```mermaid
