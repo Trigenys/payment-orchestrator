@@ -34,6 +34,7 @@ export interface LedgerEntry {
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
+/** Metadata identifying an immutable batch of ledger entries. */
 export interface LedgerBatch {
   readonly id: string;
   readonly projectId: string;
