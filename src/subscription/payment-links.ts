@@ -35,6 +35,8 @@ export interface PaymentLinkServiceOptions {
   readonly redirectUrl: string;
   /** Optional allowlist, so a caller cannot invent a plan. The entitlement service re-checks. */
   readonly allowedPlans?: ReadonlySet<string>;
+  /** Monthly price per plan: when set for a plan, amount_xaf must equal price * months. */
+  readonly planPricesXaf?: ReadonlyMap<string, number>;
   readonly now?: () => Date;
   readonly log?: (event: Record<string, unknown>) => void;
 }
@@ -104,6 +106,10 @@ export class PaymentLinkService {
     }
     if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT_XAF) {
       return error(400, "invalid_amount", "amount_xaf must be a positive integer number of XAF.");
+    }
+    const monthlyPrice = this.options.planPricesXaf?.get(plan);
+    if (monthlyPrice !== undefined && amount !== monthlyPrice * months) {
+      return error(422, "amount_mismatch", "amount_xaf does not match the plan price for this number of months.");
     }
     let phone: string | undefined;
     if (input.phone !== undefined) {
