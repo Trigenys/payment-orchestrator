@@ -110,6 +110,55 @@ money; and check who serializes a body before serializing it yourself.
 
 ---
 
+## 2026-12-10 — Subscription rollout: prices, stale deploys and orphaned commits
+
+### Context and impact
+
+Rolling the CamPay subscription flow to the VPS surfaced four near misses. None
+moved money; each cost time or could have shipped a wrong amount.
+
+1. Plan prices were configured in three places (orchestrator, entitlement,
+   Notify settings) and a caller-supplied `amount_xaf` was the only price source.
+   A drifting copy would have charged the wrong amount.
+2. Commits pushed to a PR branch after the PR had been squash-merged were
+   orphaned and had to be cherry-picked onto a new branch.
+3. The deployed image lagged behind `main`, and `campay.env` (loaded after
+   `api.env`) silently overrode `CAMPAY_API_ENABLED`, so the file that looked
+   authoritative was not.
+4. A repository-wide `grep` over the whole projects directory timed out and
+   hid the real answer; on the VPS `docker` needs `sudo` for the unprivileged user.
+
+### Root cause
+
+No single owner for prices; no check of PR state before pushing; no record of
+env file load order or of which `main` commit the image was built from.
+
+### Resolution
+
+`SUBSCRIPTION_PLANS` takes `name:monthlyPriceXaf`; for a priced plan the amount
+is computed server side and a mismatching caller amount is refused with 422
+`amount_mismatch`. Prices were checked equal to the entitlement catalogue
+(`lifecycle.config.json`). The deploy was rebuilt from `main` with a backup of
+`dist` and `api.env`.
+
+### Prevention
+
+- Tests: a priced plan accepts only price × months; an unpriced plan still
+  requires `amount_xaf`.
+- Checklist before pushing to an existing PR branch: `gh pr view <n> --json state`.
+- Checklist before a deploy: note the `main` SHA built, list every env file in
+  `compose.yml` in load order, and read the effective value from the running
+  container, not from one file.
+- Scope greps to the repositories concerned; use `sudo docker` on the VPS.
+
+### General lesson
+
+A price has one owner and is computed, not echoed from the caller; a config
+value is what the running process sees, not what one file says; and a merged
+PR is closed for pushes.
+
+---
+
 Future meaningful failures and near misses must record:
 - context and impact;
 - root cause;
