@@ -57,6 +57,7 @@ function publicView(record: PaymentLinkRecord) {
     request_id: record.requestId,
     reference: record.reference,
     link_url: record.linkUrl,
+    amount_xaf: record.amountXaf,
     expires_at: record.expiresAt,
     status: record.status
   };

@@ -169,6 +169,7 @@ test("create issues one 48 h link, is idempotent on request_id and never extends
 
   const replay = await f.service.create(request({ phone: "677123456" }));
   assert.equal(replay.status, 200);
+  assert.equal(replay.body.amount_xaf, 2500);
   assert.equal(replay.replayed, true);
   assert.deepEqual(replay.body, first.body);
   assert.equal(f.http.creations.length, 1, "a replay must not create a second link");
@@ -195,9 +196,11 @@ test("a priced plan only accepts price * months", async () => {
   // Omitted amount is computed, and a replay with or without it is the same request.
   const first = await f.service.create(request({ request_id: "calc-1", months: 2, amount_xaf: undefined }));
   assert.equal(first.status, 201);
+  assert.equal(first.body.amount_xaf, 3000);
   assert.equal((f.http.creations.at(-1)!.body as Record<string, unknown>).amount, "3000");
   const replay = await f.service.create(request({ request_id: "calc-1", months: 2, amount_xaf: 3000 }));
   assert.equal(replay.status, 200);
+  assert.equal(replay.body.amount_xaf, 3000);
 });
 
 test("create rejects conflicts and invalid input without calling the provider", async () => {
@@ -358,7 +361,7 @@ test("payment-link and status endpoints require the internal token", async t => 
 
   const created = await fetch(`${app.base}/v1/payment-links`, { method: "POST", headers: auth, body });
   assert.equal(created.status, 201);
-  assert.deepEqual(Object.keys(await created.json() as object).sort(), ["expires_at", "link_url", "reference", "request_id", "status"]);
+  assert.deepEqual(Object.keys(await created.json() as object).sort(), ["amount_xaf", "expires_at", "link_url", "reference", "request_id", "status"]);
   const replay = await fetch(`${app.base}/v1/payment-links`, { method: "POST", headers: auth, body });
   assert.equal(replay.status, 200);
   assert.equal(replay.headers.get("idempotent-replay"), "true");
