@@ -51,7 +51,8 @@ number (masked) to the owner and wait for the yes. Then:
 | B5 | `GET {ENTITLEMENT}/v1/entitlements/acc_e2e_pay` | `state=active`, `plan=essentiel`, `ends_at` = max(previous end, now) + 1 month |
 | B6 | `GET {PAY}/v1/payments/{reference}` | settled |
 | B7 | replay the webhook (CamPay retry or the same call again) | 200, no second extension (`ends_at` unchanged) |
-| B8 | Notify | one entitlement event received, one notification, no duplicate |
+| B8 | Notify `POST /v1/events/entitlement` (state=active, new `ends_at`) | 200 `changed=true`, 2 reminder jobs scheduled for the new due date, the J-7 and J0 jobs of the old one cancelled; no "payment received" message is sent (Notify does not send one today) |
+| B9 | replay the same entitlement event | 200 `changed=false`, `scheduled=[]`, `cancelled=0`: no duplicate job (reminder key `renewal_reminder:{account}:{ends_ms}`) |
 
 If the payment fails or stays pending: no extension (`ends_at` unchanged), the
 link stays usable until it expires; a later successful retry on the same
@@ -69,5 +70,5 @@ reference extends once.
 ## Evidence to record (masked)
 
 Date, amount, `reference` (no token), HTTP codes of A1-A4 and B1-B2/B6-B7,
-`ends_at` before and after, number of Notify messages, memory of the VPS before
+`ends_at` before and after, Notify responses (`changed`, `scheduled`, `cancelled`), memory of the VPS before
 and after (`MemAvailable`, swap). Mark each line `SIMULATED` or `PRODUCTION`.
