@@ -35,7 +35,7 @@ Enabled only with `CAMPAY_API_ENABLED=true`. `<ENV>` is `SANDBOX` (default) or `
 - `PAYMENT_<ENV>_PROJECT_ID`, `PAYMENT_<ENV>_MERCHANT_ID`
 - `SUBSCRIPTION_ENTITLEMENT_URL` (https) and `SUBSCRIPTION_ENTITLEMENT_TOKEN`
   (>= 32 chars; must be one of the entitlement service's `SERVICE_TOKENS`)
-- `CAMPAY_REDIRECT_URL` (https), optional `SUBSCRIPTION_PLANS` (comma list)
+- `CAMPAY_REDIRECT_URL` (https), optional `SUBSCRIPTION_PLANS` (comma list of `name` or `name:monthlyPriceXaf`, e.g. `essentiel:1500,pro:3000`; a priced plan only accepts `amount_xaf` = price × months, else 422 `amount_mismatch`)
 
 Live never falls back to sandbox values. Apply migration
 `007_campay_payment_links`; `/ready` requires it only when CamPay is enabled.

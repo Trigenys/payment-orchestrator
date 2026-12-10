@@ -65,7 +65,7 @@ class FakeEntitlements implements EntitlementClient {
   }
 }
 
-function fixture(options: { allowedPlans?: ReadonlySet<string>; environment?: "sandbox" | "live" } = {}) {
+function fixture(options: { allowedPlans?: ReadonlySet<string>; planPricesXaf?: ReadonlyMap<string, number>; environment?: "sandbox" | "live" } = {}) {
   const http = new FakeCampay();
   const entitlements = new FakeEntitlements();
   const store = new InMemoryPaymentLinkStore(options.environment ?? "sandbox");
@@ -80,6 +80,7 @@ function fixture(options: { allowedPlans?: ReadonlySet<string>; environment?: "s
     environment: options.environment ?? "sandbox", projectId: "project-eli", merchantId: "merchant-eli",
     store, connector, entitlements, redirectUrl: REDIRECT,
     allowedPlans: options.allowedPlans,
+    planPricesXaf: options.planPricesXaf,
     now: () => new Date("2026-03-31T23:30:00.000Z"),
     log: event => logs.push(event)
   });
@@ -177,6 +178,19 @@ test("create issues one 48 h link, is idempotent on request_id and never extends
   assert.equal(sent.amount, "2500");
   assert.equal(sent.external_reference, "req-1");
   assert.equal(sent.from, "237677123456");
+});
+
+test("a priced plan only accepts price * months", async () => {
+  const f = fixture({ planPricesXaf: new Map([["eli_monthly", 1500]]) });
+  const code = async (extra: Record<string, unknown>) => {
+    const res = await f.service.create(request({ request_id: `r-${Math.random()}`, ...extra }));
+    return res.status === 201 ? "created" : (res.body.error as { code: string }).code;
+  };
+  assert.equal(await code({ months: 3, amount_xaf: 4500 }), "created");
+  assert.equal(await code({ months: 3, amount_xaf: 1500 }), "amount_mismatch");
+  assert.equal(await code({ months: 1, amount_xaf: 3000 }), "amount_mismatch");
+  assert.equal(await code({ plan: "other", months: 1, amount_xaf: 99 }), "created"); // unpriced plan: no check
+  assert.equal(f.http.creations.length, 2);
 });
 
 test("create rejects conflicts and invalid input without calling the provider", async () => {
@@ -482,6 +496,11 @@ test("CamPay is off and sandbox by default; configuration requires every secret"
   const config = readCampayRuntimeConfig(env);
   assert.equal(config.environment, "sandbox");
   assert.deepEqual([...config.allowedPlans!], ["eli_monthly", "eli_pro"]);
+  assert.equal(config.planPricesXaf, undefined);
+  const priced = readCampayRuntimeConfig({ ...env, SUBSCRIPTION_PLANS: "essentiel:1500, pro:3000, free" });
+  assert.deepEqual([...priced.allowedPlans!], ["essentiel", "pro", "free"]);
+  assert.deepEqual([...priced.planPricesXaf!], [["essentiel", 1500], ["pro", 3000]]);
+  assert.throws(() => readCampayRuntimeConfig({ ...env, SUBSCRIPTION_PLANS: "pro:abc" }), /SUBSCRIPTION_PLANS/);
   assert.deepEqual(config.credentials, { username: "u", password: "pw" });
   assert.deepEqual(readCampayRuntimeConfig({ ...env, CAMPAY_SANDBOX_TOKEN: "permanent" }).credentials, { token: "permanent" });
   assert.throws(() => readCampayRuntimeConfig({ ...env, CAMPAY_REDIRECT_URL: "http://insecure.example.test" }), /HTTPS/);
