@@ -190,7 +190,14 @@ test("a priced plan only accepts price * months", async () => {
   assert.equal(await code({ months: 3, amount_xaf: 1500 }), "amount_mismatch");
   assert.equal(await code({ months: 1, amount_xaf: 3000 }), "amount_mismatch");
   assert.equal(await code({ plan: "other", months: 1, amount_xaf: 99 }), "created"); // unpriced plan: no check
+  assert.equal(await code({ plan: "other", months: 1, amount_xaf: undefined }), "invalid_amount"); // unpriced: amount required
   assert.equal(f.http.creations.length, 2);
+  // Omitted amount is computed, and a replay with or without it is the same request.
+  const first = await f.service.create(request({ request_id: "calc-1", months: 2, amount_xaf: undefined }));
+  assert.equal(first.status, 201);
+  assert.equal((f.http.creations.at(-1)!.body as Record<string, unknown>).amount, "3000");
+  const replay = await f.service.create(request({ request_id: "calc-1", months: 2, amount_xaf: 3000 }));
+  assert.equal(replay.status, 200);
 });
 
 test("create rejects conflicts and invalid input without calling the provider", async () => {
