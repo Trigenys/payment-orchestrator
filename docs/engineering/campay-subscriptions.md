@@ -55,8 +55,35 @@ Validate against the CamPay sandbox before enabling live.
 - An ambiguous link-creation failure never mints a second link.
 - No full phone number or secret is stored or logged (`+2376••••56`).
 
+## Pricing: source of truth and drift risk
+
+Plan prices currently live in two places that nothing keeps in sync:
+
+| Copy | Where | Role |
+|---|---|---|
+| Entitlement catalogue | `entitlement-service/lifecycle.config.json` (`priceXaf`, features) | commercial reference (what the offer is) |
+| Orchestrator list | `SUBSCRIPTION_PLANS` (`name:monthlyPriceXaf`) | the amount actually charged |
+
+Notify carries only `months`; Commerce carries no price. The entitlement
+`extend` call receives no amount (only `plan`, `months`, `payment_ref`), so a
+drift is **not** detected downstream: the payer would be charged the
+orchestrator price and still get the entitlement plan.
+
+Target: Entitlement is the single source of truth of the commercial catalogue
+and the orchestrator reads the price from it (read-only, cached) instead of an
+environment list. Until that exists (platform-first change in the entitlement
+service, not scheduled), the guardrail is procedural:
+
+- on every price change, update both copies in the same change window and
+  compare them (`essentiel:1500,pro:3000` vs `lifecycle.config.json`);
+- an unlisted plan (e.g. `multi`, quote-only) is refused with 422 `unknown_plan`;
+- a caller amount that differs from price x months is refused with 422
+  `amount_mismatch`.
+
 ## Not verified here
 
-The Postgres store and migration 007 are covered by a test gated on
-`POSTGRES_TEST_URL`; it was skipped locally (no Postgres or working Docker).
-Run it once against a capped Postgres before first deployment.
+The Postgres store and migration 007 are covered by tests gated on
+`POSTGRES_TEST_URL`; they are skipped locally (no Postgres). They run in CI in
+the `postgres-contract` job against an ephemeral `postgres:17` service on the
+runner (no VPS involved): on `main` 87e28cf, 38 tests passed, 0 skipped.
+The final payment and extension scenario is in `subscription-e2e-scenario.md`.
