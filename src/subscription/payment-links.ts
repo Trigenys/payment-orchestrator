@@ -35,6 +35,8 @@ export interface PaymentLinkServiceOptions {
   readonly redirectUrl: string;
   /** Optional allowlist, so a caller cannot invent a plan. The entitlement service re-checks. */
   readonly allowedPlans?: ReadonlySet<string>;
+  /** Monthly price per plan: when set for a plan, amount_xaf is optional and defaults to price * months; if given it must match. */
+  readonly planPricesXaf?: ReadonlyMap<string, number>;
   readonly now?: () => Date;
   readonly log?: (event: Record<string, unknown>) => void;
 }
@@ -55,6 +57,7 @@ function publicView(record: PaymentLinkRecord) {
     request_id: record.requestId,
     reference: record.reference,
     link_url: record.linkUrl,
+    amount_xaf: record.amountXaf,
     expires_at: record.expiresAt,
     status: record.status
   };
@@ -86,7 +89,6 @@ export class PaymentLinkService {
     const accountId = input.account_id;
     const plan = input.plan;
     const months = input.months;
-    const amount = input.amount_xaf;
     if (typeof requestId !== "string" || !ID.test(requestId)) {
       return error(400, "invalid_request_id", "request_id must match [A-Za-z0-9_.:-]{1,100}.");
     }
@@ -102,8 +104,16 @@ export class PaymentLinkService {
     if (typeof months !== "number" || !Number.isInteger(months) || months < 1 || months > 24) {
       return error(400, "invalid_months", "months must be an integer between 1 and 24.");
     }
+    // A priced plan owns its amount: omitted amount_xaf is computed, a given one must match.
+    const monthlyPrice = this.options.planPricesXaf?.get(plan);
+    const amount = input.amount_xaf === undefined && monthlyPrice !== undefined
+      ? monthlyPrice * months
+      : input.amount_xaf;
     if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT_XAF) {
       return error(400, "invalid_amount", "amount_xaf must be a positive integer number of XAF.");
+    }
+    if (monthlyPrice !== undefined && amount !== monthlyPrice * months) {
+      return error(422, "amount_mismatch", "amount_xaf does not match the plan price for this number of months.");
     }
     let phone: string | undefined;
     if (input.phone !== undefined) {

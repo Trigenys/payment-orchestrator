@@ -70,6 +70,8 @@ export interface CampayRuntimeConfig {
   readonly entitlementUrl: string;
   readonly entitlementToken: string;
   readonly allowedPlans?: ReadonlySet<string>;
+  /** Monthly price per plan, from `name:price` entries of SUBSCRIPTION_PLANS. */
+  readonly planPricesXaf?: ReadonlyMap<string, number>;
 }
 
 /** CamPay subscription collection. Opt-in, sandbox by default, secrets only from the environment. */
@@ -87,7 +89,16 @@ export function readCampayRuntimeConfig(env: RuntimeEnvironment): CampayRuntimeC
     : { username: required(`CAMPAY_${suffix}_USERNAME`), password: required(`CAMPAY_${suffix}_PASSWORD`) };
   const redirectUrl = required("CAMPAY_REDIRECT_URL");
   if (!/^https:\/\//i.test(redirectUrl)) throw new Error("CAMPAY_REDIRECT_URL must use HTTPS.");
-  const plans = env.SUBSCRIPTION_PLANS?.split(",").map(plan => plan.trim()).filter(Boolean);
+  const plans: string[] = [];
+  const prices = new Map<string, number>();
+  for (const entry of (env.SUBSCRIPTION_PLANS ?? "").split(",").map(item => item.trim()).filter(Boolean)) {
+    const [name, price, ...rest] = entry.split(":").map(part => part.trim());
+    if (!name || rest.length > 0 || (price !== undefined && !/^[1-9]\d{0,7}$/.test(price))) {
+      throw new Error("SUBSCRIPTION_PLANS entries must be 'name' or 'name:monthlyPriceXaf'.");
+    }
+    plans.push(name);
+    if (price !== undefined) prices.set(name, Number(price));
+  }
   return {
     environment,
     projectId: required(`PAYMENT_${suffix}_PROJECT_ID`),
@@ -97,6 +108,7 @@ export function readCampayRuntimeConfig(env: RuntimeEnvironment): CampayRuntimeC
     redirectUrl,
     entitlementUrl: required("SUBSCRIPTION_ENTITLEMENT_URL"),
     entitlementToken: required("SUBSCRIPTION_ENTITLEMENT_TOKEN"),
-    ...(plans?.length ? { allowedPlans: new Set(plans) } : {})
+    ...(plans.length ? { allowedPlans: new Set(plans) } : {}),
+    ...(prices.size ? { planPricesXaf: prices } : {})
   };
 }

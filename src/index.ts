@@ -81,6 +81,7 @@ if (subscriptionEnabled) {
     }),
     redirectUrl: config.redirectUrl,
     allowedPlans: config.allowedPlans,
+    planPricesXaf: config.planPricesXaf,
     log: logEvent
   });
   handlers.push(createCampayRoutes({
