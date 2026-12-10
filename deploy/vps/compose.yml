@@ -1,0 +1,24 @@
+name: payment-orchestrator
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    env_file: [db.env]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payment -d payment"]
+      interval: 10s
+      retries: 6
+  api:
+    build: { context: ../.., dockerfile: deploy/vps/Dockerfile }
+    image: payment-orchestrator:live
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on: { db: { condition: service_healthy } }
+    env_file: [api.env, campay.env]
+    ports: ["127.0.0.1:8799:3000"]
+volumes:
+  pgdata: {}
